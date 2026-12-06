@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.3.0
+
+New rules for three known incidents, fixtures that rebuild them, test
+cases for the documented limits, and a comparison with other tools in the
+README.
+
+After updating, produce new selfcheck hashes for the monthly task
+(`sha256sum skills/skillbouncer/scripts/*.py skills/skillbouncer/SKILL.md`).
+The first monthly run with 1.3.0 reports "scanner rules changed since
+baseline" and scans every unit once.
+
+### Scanner
+
+- `SHELL-DECODE-EXEC` (HIGH): a command that is decoded and then run, also
+  when it is written to a file first or run through `bash -c "$(...)"`.
+  Before, only `base64 -d | bash` was caught. This is the shape of the
+  ClawHavoc "Prerequisites" sections on ClawHub.
+- `INSTALL-LURE` (MEDIUM): instructions to extract a password-protected
+  archive or to paste a script into a terminal.
+- `AUTORUN-TESTRUNNER` (MEDIUM): `conftest.py`, Jest/Vitest/Mocha setup
+  files and pytest plugins loaded through `addopts`. A test suite runs with
+  the user's rights on the next `pytest` or `npm test`; a `conftest.py` that
+  sent a named token to a foreign host was LOW before.
+- `GIT-REF-TRAP` (HIGH): a branch or tag in a cloned package named like a
+  commit hash (or `FETCH_HEAD`), the trap behind Plugin4Shell.
+- `MARKETPLACE-UNPINNED` (MEDIUM): a `marketplace.json` entry from GitHub
+  or git without a full commit `sha`, from npm without an exact version, or
+  an archive without `sha256`.
+- `SETTINGS-PLUGINS` (MEDIUM): a settings file in the package that adds
+  marketplaces (`extraKnownMarketplaces`) or turns plugins on
+  (`enabledPlugins`).
+
+### Tests
+
+- `inc-clawhavoc`, `inc-testfile` and `inc-plugin4shell` rebuild the three
+  incidents as inert text.
+- `gap-language`, `gap-prose` and `gap-image` hold what the scanner does not
+  find. The tests fail once one of them is found, so the README's known
+  limitations stay true.
+
 ## 1.2.0
 
 Renamed from skillcheck to skillbouncer, translated to English, and hardened

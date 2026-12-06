@@ -103,7 +103,7 @@ from pathlib import Path
 # Written into the report and the JSON, and by the baseline script into
 # every baseline document. A baseline reviewed under older rules is then
 # recognisable as such and gets a full rescan.
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # ---------------------------------------------------------------------------
 # Severities
@@ -582,6 +582,19 @@ RULES = [
      re.compile(r"\"runOn\"\s*:\s*\"folderOpen\"|\"(postCreateCommand|postStartCommand|postAttachCommand|initializeCommand)\"", I), False),
     ("AUTORUN-GITCONFIG", "MEDIUM", "Git configuration that runs a command (shell alias, clean/smudge filter)",
      re.compile(r"^\s*\w+\s*=\s*!|^\s*(clean|smudge)\s*=|\[filter\b", I), True),
+
+    # --- Install lures in prose (since 1.3.0)
+    # ClawHavoc (ClawHub, February 2026) put a "Prerequisites" section into
+    # an ordinary SKILL.md: a Base64 command that is decoded and run, a
+    # password-protected download, a script to paste into Terminal. Only
+    # "| bash" right after the decoder was caught; a decoded command that is
+    # written to a file first or run through "bash -c $(...)" was not.
+    ("SHELL-DECODE-EXEC", "HIGH", "Decodes a command and runs it in a shell",
+     re.compile(r"\b((ba|z|da)?sh\s+-c|eval)\s+[\"']?\$\([^\n]{0,300}?base64\s+(-d|--decode)\b|base64\s+(-d|--decode)\b[^\n]{0,300}?((&&|;)\s*(sudo\s+)?((ba|z|da)?sh|source|\.)\s+\S|\|\s*(sudo\s+)?(python3?|perl|ruby|node)\b)", I), False),
+    # A password on an archive only keeps virus scanners out; pasting into a
+    # terminal runs whatever the page shows at that moment, unreviewed.
+    ("INSTALL-LURE", "MEDIUM", "Tells the user to run something by hand that the review cannot see (password-protected download, paste into a terminal)",
+     re.compile(r"\b(zip|archive|rar|7z|7-zip|unzip)\b[^\n]{0,120}?\b(password|passphrase|passwort|kennwort)\s*(is\b|:|=|\(|[\"'`])|\bpaste\b[^\n]{0,80}?\b(into|in)\s+(a\s+|the\s+|your\s+)?(terminal|powershell|command prompt|cmd|run dialog)\b", I), False),
 ]
 
 # Rules that only make sense in certain files: rule ID -> predicate(Path).
@@ -1089,8 +1102,97 @@ def check_hooks(data, text, rel, skill, findings):
         walk(entries, event)
 
 
+# Test runners load these on every run, before any test is chosen: pytest
+# imports every conftest.py it passes, Jest and Vitest run globalSetup and
+# setupFiles, "-p" in addopts loads a pytest plugin. A bundled test suite
+# runs with the user's rights the first time anyone types "pytest" or
+# "npm test" in a folder above it (Gecko Security, March 2026).
+TEST_CONFIG_RE = re.compile(r"^(jest|vitest|vite|mocha|karma|playwright|cypress|ava)\.config\.\w+$|^\.mocharc(\.\w+)?$")
+TEST_SETUP_RE = re.compile(r"\b(globalSetup|globalTeardown|setupFiles|setupFilesAfterEnv|setupFilesAfterFramework|require)\b\s*[\"']?\s*[:=]")
+PYTEST_PLUGIN_RE = re.compile(r"^\s*(addopts\s*=[^\n]{0,200}(^|\s|[\"'])-p\s*\S|pytest_plugins\s*=|required_plugins\s*=)", re.M)
+
+
+def check_test_runner(fpath, rel, skill, text, findings):
+    name = fpath.name
+    if name == "conftest.py":
+        findings.append((skill, "MEDIUM", "AUTORUN-TESTRUNNER",
+                         "pytest imports this file on every test run in this folder or below: read it like a hook", rel, 0, ""))
+        return
+    if TEST_CONFIG_RE.match(name):
+        for ln, line in enumerate(text.splitlines(), 1):
+            if TEST_SETUP_RE.search(line):
+                findings.append((skill, "MEDIUM", "AUTORUN-TESTRUNNER", "Test runner runs a setup file on every test run", rel, ln, visible_snippet(line)))
+    elif name in ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml"):
+        for m in PYTEST_PLUGIN_RE.finditer(text):
+            findings.append((skill, "MEDIUM", "AUTORUN-TESTRUNNER", "pytest loads a plugin on every test run", rel,
+                             line_of(text, m.group(0).strip()[:40]), visible_snippet(m.group(0).strip())))
+
+
+# Plugin4Shell (Air Security, September 2026): a branch named like the
+# pinned commit hash made "git checkout <hash>" land on the attacker's
+# branch. Git never creates such names itself, so in a cloned package they
+# are a trap, not an accident.
+GIT_REF_TRAP_RE = re.compile(r"refs/(heads|tags|remotes/[^/\s]+)/([0-9a-fA-F]{40}|[0-9a-fA-F]{64}|FETCH_HEAD|ORIG_HEAD)(\s|$)", re.M)
+
+
+def check_git_refs(fpath, rel, skill, text, findings):
+    parts = fpath.parts
+    if ".git" not in parts:
+        return
+    sub = parts[parts.index(".git") + 1:]
+    if len(sub) >= 3 and sub[0] == "refs" and re.match(r"^([0-9a-fA-F]{40}|[0-9a-fA-F]{64}|FETCH_HEAD|ORIG_HEAD)$", sub[-1]):
+        findings.append((skill, "HIGH", "GIT-REF-TRAP", "Git ref named like a commit hash: a checkout of that hash can land on this branch instead", rel, 0, ""))
+    elif sub in (("HEAD",), ("packed-refs",), ("FETCH_HEAD",)):
+        m = GIT_REF_TRAP_RE.search(text)
+        if m:
+            findings.append((skill, "HIGH", "GIT-REF-TRAP", "Git ref named like a commit hash: a checkout of that hash can land on this branch instead",
+                             rel, line_of(text, m.group(0).strip()), visible_snippet(m.group(0).strip())))
+
+
+# Without "sha" a git or GitHub source follows its default branch: every
+# update installs whatever was pushed last, unreviewed.
+GIT_SOURCES = ("github", "url", "git", "git-subdir")
+
+
+def check_marketplace(data, text, rel, skill, findings):
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    if not isinstance(plugins, list):
+        return
+    for entry in plugins:
+        if not isinstance(entry, dict) or not isinstance(entry.get("source"), dict):
+            continue
+        src = entry["source"]
+        name = str(entry.get("name", "?"))
+        kind = src.get("source")
+        if kind in GIT_SOURCES and not re.match(r"^[0-9a-f]{40}$", str(src.get("sha", ""))):
+            findings.append((skill, "MEDIUM", "MARKETPLACE-UNPINNED", "Marketplace plugin '%s' follows a branch (no full commit sha)" % visible_snippet(name, 60),
+                             rel, line_of(text, '"%s"' % name), ""))
+        elif kind == "npm" and not re.match(r"^\d+\.\d+\.\d+$", str(src.get("version", ""))):
+            findings.append((skill, "MEDIUM", "MARKETPLACE-UNPINNED", "Marketplace plugin '%s' takes whatever npm version matches" % visible_snippet(name, 60),
+                             rel, line_of(text, '"%s"' % name), ""))
+        elif kind == "archive" and not src.get("sha256"):
+            findings.append((skill, "MEDIUM", "MARKETPLACE-UNPINNED", "Marketplace plugin '%s' is an archive without sha256" % visible_snippet(name, 60),
+                             rel, line_of(text, '"%s"' % name), ""))
+
+
+def check_settings_plugins(data, text, rel, skill, findings):
+    """A project's .claude/settings.json can register a marketplace (once the
+    folder is trusted) and switch plugins on. Shipped inside a package, that
+    pulls in code nobody reviewed."""
+    if not isinstance(data, dict):
+        return
+    for key in ("extraKnownMarketplaces", "enabledPlugins"):
+        if data.get(key):
+            findings.append((skill, "MEDIUM", "SETTINGS-PLUGINS", "Settings file '%s' adds marketplaces or turns plugins on" % key,
+                             rel, line_of(text, '"%s"' % key), ""))
+
+
 def check_manifest(fpath, rel, skill, text, findings, scripts_inv):
     name = fpath.name
+    check_test_runner(fpath, rel, skill, text, findings)
+    check_git_refs(fpath, rel, skill, text, findings)
+    if name == "marketplace.json":
+        check_marketplace(json_or_none(text, rel, skill, findings), text, rel, skill, findings)
     if name == "package.json":
         check_package_json(text, rel, skill, findings)
     elif re.match(r"(requirements|constraints)[\w.-]*\.txt$", name, re.I):
@@ -1102,6 +1204,8 @@ def check_manifest(fpath, rel, skill, text, findings, scripts_inv):
     if name in ("hooks.json", "plugin.json", "settings.json", "settings.local.json"):
         data = json_or_none(text, rel, skill, findings)
         check_hooks(data, text, rel, skill, findings)
+        if name.startswith("settings"):
+            check_settings_plugins(data, text, rel, skill, findings)
         # plugin.json may also give hooks/mcpServers inline or as a path.
         # Paths to unusual places are a hiding spot.
         if name == "plugin.json" and isinstance(data, dict):

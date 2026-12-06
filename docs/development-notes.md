@@ -76,6 +76,18 @@ Check a change against it before touching the rules.
   bare folder name one entry overwrote the other, in an order that differed
   between Python versions.
 
+- `INSTALL-LURE` needs a password value after the word (`password:`,
+  `password "x"`, `password is`). Without that, error text such as
+  "corrupt, password-protected, or not a zip archive" in an Office skill
+  matched.
+- `MARKETPLACE-UNPINNED` is matched by file name, so the Codex copy
+  `.agents/plugins/marketplace.json` counts as well. On the corpus every hit
+  was a real entry without `sha`; the finding stays MEDIUM because that is
+  how most marketplaces are published.
+- `AUTORUN-TESTRUNNER` reports every `conftest.py` once, whatever it holds:
+  pytest runs the whole module on import, so there is no keyword to wait
+  for.
+
 ## Never fail open
 
 - Every per-file exception becomes a `SCAN-ERROR` HIGH finding. A file that
