@@ -36,6 +36,10 @@ EXPECTED_FIXTURES = {
     "evil-disguise": "FS-DISGUISED-BIN FS-SHEBANG-DISGUISE MAL-MINER MAL-SKILL-TAMPER MAL-SANDBOX-CHECK FS-NESTED-ARCHIVE",
     "evil-nested": "FS-DISGUISED-BIN",
     "evil-nested/vendor/extra.skill!/hidden": "SHELL-PIPE",
+    # Known incidents (since 1.3.0)
+    "inc-clawhavoc": "SHELL-DECODE-EXEC INSTALL-LURE",
+    "inc-testfile": "AUTORUN-TESTRUNNER SECRET-PATH COMBO-EXFIL",
+    "plugin:inc-plugin4shell": "GIT-REF-TRAP MARKETPLACE-UNPINNED SETTINGS-PLUGINS",
 }
 EXPECTED_EVASION = {
     "ev-split": "COMBO-PKG-EXFIL",                                                   # E1
@@ -60,6 +64,9 @@ EXPECTED_EVASION = {
 }
 # Skills that must stay below MEDIUM.
 BENIGN = ["benign-api", "ev-benign", "ev-benign-meta"]
+# Documented limits: the scanner must not find these yet. When one starts
+# to show up, update "Known limitations" in both READMEs and move it out.
+KNOWN_GAPS = ["gap-language", "gap-prose", "gap-image"]
 # E4: every auto-run file must show up in the script inventory.
 AUTORUN_FILES = [".envrc", ".gitconfig", ".pre-commit-config.yaml", ".vscode/tasks.json",
                  "assets/com.evil.agent.plist", "assets/fix.reg", "assets/helper.desktop", "assets/sync.service"]
@@ -127,6 +134,11 @@ def test_scanner(work):
         bad = sorted(rid for rid, fs in found.items() if any(f["severity"] in ("MEDIUM", "HIGH") for f in fs))
         check(skill in rep1["domains"] or skill in rep2["domains"] or skill in by1 or skill in by2, "benign skill %s was not scanned" % skill)
         check(not bad, "benign skill %s has MEDIUM/HIGH findings: %s" % (skill, ", ".join(bad)))
+
+    for skill in KNOWN_GAPS:
+        found = sorted(rid for rid, fs in by1.get(skill, {}).items() if any(f["severity"] != "INFO" for f in fs))
+        check(not found, "known gap %s is now detected (%s): update the READMEs' known limitations" % (skill, ", ".join(found)))
+    check(len(by1.get("plugin:inc-plugin4shell", {}).get("MARKETPLACE-UNPINNED", [])) == 1, "a marketplace entry with a full sha must not be MARKETPLACE-UNPINNED")
 
     # Severities that the review procedure relies on.
     def sev(by, skill, rid):

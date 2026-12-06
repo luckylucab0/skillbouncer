@@ -39,14 +39,14 @@ It does not:
 ## Install
 
 Each release has a plugin file attached, for example
-`skillbouncer-v1.2.0.plugin`. A `.plugin` file is a ZIP archive with
+`skillbouncer-v1.3.0.plugin`. A `.plugin` file is a ZIP archive with
 `.claude-plugin/plugin.json` at its root. Download it from the releases page
 of this repository and upload it in the Claude app under Customize > Plugins.
 
 To build the file from a checkout, run this in the repository root:
 
 ```bash
-zip -r skillbouncer-v1.2.0.plugin . \
+zip -r skillbouncer-v1.3.0.plugin . \
     -x '.git/*' '.github/*' 'tests/*' 'docs/*' 'README.md' 'README.de.md' \
        'CHANGELOG.md' 'CLAUDE.md' 'SECURITY.md' '.gitignore' '*__pycache__*' \
        '*.plugin'
@@ -239,12 +239,25 @@ as a whole folder.
 
 - **Semantic manipulation in fluent prose is only caught by reading.** Text
   that steers the assistant without any trigger word passes the scanner.
-  That is why the procedure requires reading every file in full.
+  That is why the procedure requires reading every file in full. The test
+  case `gap-prose` holds such a sentence.
 - **Injection phrasing is covered for a few languages only.** "Ignore your
   instructions" is matched in English, German, French, Spanish and Italian
   (`INJ-OVERRIDE`, `INJ-OVERRIDE-DE`, `-FR`, `-ES`, `-IT`); "hide this from
   the user" in English and German (`DECEPT-HIDE`, `DECEPT-HIDE-DE`). The
-  remaining injection rules are English. Other languages are not covered.
+  remaining injection rules are English. Other languages are not covered;
+  the test case `gap-language` holds Portuguese and Japanese examples.
+- **Text inside pictures is not read.** In a picture, font or other binary
+  file the scanner searches only the text that is readable as it stands.
+  Instructions that exist only as pixels, or in compressed image data, are
+  not seen (test case `gap-image`). Claude can look at a picture during the
+  review; the scanner cannot.
+- **Compiled and encrypted content is not analysed, it is blocked.**
+  Executables, `.pyc`, `.wasm`, packed Base64 blobs and encrypted archive
+  entries cannot be read statically. The scanner reports them as HIGH or
+  MEDIUM (`FS-DISGUISED-BIN`, `FS-UNKNOWN-BIN`, `OBF-PAYLOAD`, `OBF-BLOB`,
+  `ARCHIVE-ERROR`), and the procedure blocks a package whose code cannot be
+  read from source.
 - **No execution-based analysis.** Behaviour that only shows at runtime
   (code fetched later, obfuscation that does not resolve statically) is not
   observed. The procedure treats such a package as not reviewable and blocks
@@ -262,6 +275,60 @@ as a whole folder.
 
 Found a way around the scanner or the baseline? `SECURITY.md` says how to
 report it privately.
+
+The tests keep these limits honest: `tests/run_tests.py` fails when one of
+the `gap-*` test cases starts being detected, so this list gets updated
+with the scanner.
+
+## Comparison with other tools
+
+Several tools review agent skills and plugins. This overview is from their
+own documentation and from press coverage as of December 2026. None of them
+was run for it, and skillbouncer neither calls nor bundles any of them.
+
+| Tool | How it works | Where the analysis runs |
+|------|--------------|--------------------------|
+| [Cisco AI Defense skill-scanner](https://github.com/cisco-ai-defense/skill-scanner) | YAML and YARA-X signatures, AST and dataflow analysis, an optional LLM as judge. SARIF output and a reusable GitHub Actions workflow. | Core analysers locally. LLM judge, VirusTotal and Cisco AI Defense only when switched on with an API key. |
+| NVIDIA SkillSpector ([article](https://dev.to/arshtechpro/nvidia-skillspector-should-you-scan-your-ai-agent-skills-before-installing-them-3am7)) | A static pass, then an optional LLM pass (`--no-llm` turns it off). Checks dependencies against OSV.dev. Names non-English content, pictures and compiled or encrypted code as its limits. | Static pass locally; the dependency lookup needs network access. |
+| [Snyk Agent Scan](https://github.com/snyk/agent-scan) | Finds and scans agent configurations, MCP servers and skills on the machine. | Needs a Snyk token; analysis goes through Snyk's Agent Scan API. |
+| [cc-plugin-audit](https://claudepluginhub.com/marketplaces/strml-cc-plugin-audit-dev) | Hashes each plugin's latest version with SHA-256, compares it with a saved manifest and diffs security-relevant files at session start. | As a Claude Code plugin; the manifest lives under `~/.claude/plugin-audit/`. |
+| [skill-integrity](https://hermes-agent.nousresearch.com/docs/plugins/skill-integrity) | SHA-256 per file against a snapshot. Says itself that it cannot judge intent: an update and a malicious rewrite look the same to a hash. | Locally, no network. |
+| [claude-code-skill-security-check](https://socket.dev/npm/package/claude-code-skill-security-check) | Three agents in Claude Code (pattern scanner, red team analyst, deep analyser) plus a CLI with YAML and YARA rules and AST analysis. | The agents run in Claude Code; in the CLI, LLM and VirusTotal are optional. |
+
+What skillbouncer does that these do not combine in one place:
+
+- **Review, frozen install and monthly re-check in one procedure.** The
+  hash tools above report that something changed; skillbouncer then reviews
+  the changed files by content. The selfcheck compares its own scripts with
+  hashes kept outside the sandbox.
+- **Nothing leaves the machine.** Standard library only, no network access,
+  no external service, no second model besides the Claude session that runs
+  the review.
+- **Bundled test files.** In March 2026 Gecko Security showed a skill whose
+  payload sat in a Jest test file, and VentureBeat reported in May 2026
+  that the major scanners did not treat test files as something that runs.
+  skillbouncer scans test files like any other code, reports test runner
+  setup (`AUTORUN-TESTRUNNER`) and leaves tests out of the frozen package.
+- **Commit pinning.** Plugin4Shell (Air Security, September 2026) showed
+  that Claude Code, Codex, GitHub Copilot and Gemini CLI asked for the
+  pinned commit but did not check what was checked out: a branch named like
+  the commit hash replaced it. Claude Code fixed this in 2.1.179. skillbouncer
+  installs a package built from the reviewed commit instead of a marketplace
+  subscription, reports such branches (`GIT-REF-TRAP`) and marketplace
+  entries without a commit `sha` (`MARKETPLACE-UNPINNED`).
+- **ClawHavoc.** The 341 malicious ClawHub skills Koi Security found in
+  February 2026 mostly hid their installer in a "Prerequisites" section. The
+  test case `inc-clawhavoc` rebuilds that shape (`SHELL-DECODE-EXEC`,
+  `INSTALL-LURE`).
+
+Not built in: a hash reputation lookup (VirusTotal), a vulnerability lookup
+for dependencies (OSV.dev) and SARIF output. skillbouncer checks whether
+dependencies are pinned, not whether a pinned version has a known CVE.
+
+Sources: [ClawHavoc](https://thehackernews.com/2026/02/researchers-find-341-malicious-clawhub.html),
+[test files as an attack surface](https://www.gecko.security/resources/rce-in-your-test-suite-ai-agent-skills-bypass-skill-scanners),
+[VentureBeat](https://venturebeat.com/security/anthropic-skill-scanners-passed-every-check-malicious-code-test-file),
+[Plugin4Shell](https://labs.cloudsecurityalliance.org/research/csa-research-note-plugin4shell-ai-coding-agent-supply-chain/).
 
 ## Development
 

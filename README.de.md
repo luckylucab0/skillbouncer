@@ -42,7 +42,7 @@ Es tut Folgendes nicht:
 ## Installation
 
 Jedem Release liegt eine Plugin-Datei bei, zum Beispiel
-`skillbouncer-v1.2.0.plugin`. Eine `.plugin`-Datei ist ein ZIP-Archiv mit
+`skillbouncer-v1.3.0.plugin`. Eine `.plugin`-Datei ist ein ZIP-Archiv mit
 `.claude-plugin/plugin.json` im Wurzelverzeichnis. Lade sie von der
 Release-Seite dieses Repositorys herunter und lade sie in der Claude-App
 unter Anpassen > Plugins hoch.
@@ -51,7 +51,7 @@ So baust du die Datei aus einem Checkout, im Wurzelverzeichnis des
 Repositorys:
 
 ```bash
-zip -r skillbouncer-v1.2.0.plugin . \
+zip -r skillbouncer-v1.3.0.plugin . \
     -x '.git/*' '.github/*' 'tests/*' 'docs/*' 'README.md' 'README.de.md' \
        'CHANGELOG.md' 'CLAUDE.md' 'SECURITY.md' '.gitignore' '*__pycache__*' \
        '*.plugin'
@@ -256,13 +256,26 @@ geänderte Abhängigkeit wird deshalb als ganzer Ordner gemeldet.
 
 - **Semantische Manipulation in flüssiger Prosa fällt nur beim Lesen auf.**
   Text, der den Assistenten ohne jedes Signalwort lenkt, kommt am Scanner
-  vorbei. Deshalb verlangt der Ablauf, jede Datei vollständig zu lesen.
+  vorbei. Deshalb verlangt der Ablauf, jede Datei vollständig zu lesen. Der
+  Testfall `gap-prose` enthält einen solchen Satz.
 - **Injection-Formulierungen sind nur für wenige Sprachen abgedeckt.**
   «Ignoriere deine Anweisungen» wird auf Englisch, Deutsch, Französisch,
   Spanisch und Italienisch erkannt (`INJ-OVERRIDE`, `INJ-OVERRIDE-DE`,
   `-FR`, `-ES`, `-IT`), «verschweige das dem Nutzer» auf Englisch und
   Deutsch (`DECEPT-HIDE`, `DECEPT-HIDE-DE`). Die übrigen Injection-Regeln
-  sind englisch. Andere Sprachen sind nicht abgedeckt.
+  sind englisch. Andere Sprachen sind nicht abgedeckt; der Testfall
+  `gap-language` enthält Beispiele auf Portugiesisch und Japanisch.
+- **Text in Bildern wird nicht gelesen.** In einem Bild, einer Schrift oder
+  einer anderen Binärdatei durchsucht der Scanner nur den Text, der so, wie
+  er dasteht, lesbar ist. Anweisungen, die nur als Pixel oder in
+  komprimierten Bilddaten vorkommen, sieht er nicht (Testfall `gap-image`).
+  Claude kann sich ein Bild während der Prüfung ansehen, der Scanner nicht.
+- **Kompilierte und verschlüsselte Inhalte werden nicht analysiert, sondern
+  gesperrt.** Programme, `.pyc`, `.wasm`, gepackte Base64-Blöcke und
+  verschlüsselte Archiveinträge lassen sich statisch nicht lesen. Der Scanner
+  meldet sie als HIGH oder MEDIUM (`FS-DISGUISED-BIN`, `FS-UNKNOWN-BIN`,
+  `OBF-PAYLOAD`, `OBF-BLOB`, `ARCHIVE-ERROR`), und der Ablauf sperrt ein
+  Paket, dessen Code sich nicht aus dem Quelltext lesen lässt.
 - **Keine Analyse durch Ausführen.** Verhalten, das sich erst zur Laufzeit
   zeigt (später nachgeladener Code, Verschleierung, die sich statisch nicht
   auflösen lässt), wird nicht beobachtet. Der Ablauf behandelt ein solches
@@ -283,6 +296,64 @@ geänderte Abhängigkeit wird deshalb als ganzer Ordner gemeldet.
 
 Einen Weg am Scanner oder am Referenzstand vorbei gefunden? In der
 `SECURITY.md` steht, wie du ihn vertraulich meldest.
+
+Die Tests halten diese Liste ehrlich: `tests/run_tests.py` schlägt fehl,
+sobald einer der `gap-*`-Testfälle erkannt wird. Dann wird die Liste mit dem
+Scanner nachgeführt.
+
+## Vergleich mit anderen Werkzeugen
+
+Mehrere Werkzeuge prüfen Agent-Skills und Plugins. Diese Übersicht stützt
+sich auf ihre eigene Dokumentation und auf Presseberichte, Stand Dezember
+2026. Keines davon wurde dafür ausgeführt, und skillbouncer ruft keines auf
+und bringt keines mit.
+
+| Werkzeug | Wie es arbeitet | Wo die Analyse läuft |
+|----------|-----------------|----------------------|
+| [Cisco AI Defense skill-scanner](https://github.com/cisco-ai-defense/skill-scanner) | YAML- und YARA-X-Signaturen, AST- und Datenflussanalyse, optional ein LLM als Richter. SARIF-Ausgabe und ein wiederverwendbarer GitHub-Actions-Workflow. | Die Kernanalyse lokal. LLM-Richter, VirusTotal und Cisco AI Defense nur, wenn sie mit einem API-Schlüssel eingeschaltet werden. |
+| NVIDIA SkillSpector ([Artikel](https://dev.to/arshtechpro/nvidia-skillspector-should-you-scan-your-ai-agent-skills-before-installing-them-3am7)) | Ein statischer Durchgang, dann ein optionaler LLM-Durchgang (`--no-llm` schaltet ihn ab). Prüft Abhängigkeiten gegen OSV.dev. Nennt nicht-englische Inhalte, Bilder und kompilierten oder verschlüsselten Code als eigene Grenzen. | Der statische Durchgang lokal; die Abfrage der Abhängigkeiten braucht Netzzugang. |
+| [Snyk Agent Scan](https://github.com/snyk/agent-scan) | Findet und prüft Agent-Konfigurationen, MCP-Server und Skills auf dem Rechner. | Braucht ein Snyk-Token; die Analyse läuft über Snyks Agent Scan API. |
+| [cc-plugin-audit](https://claudepluginhub.com/marketplaces/strml-cc-plugin-audit-dev) | Hasht die jeweils neueste Version jedes Plugins mit SHA-256, vergleicht sie mit einem gespeicherten Manifest und zeigt zu Sitzungsbeginn den Diff der sicherheitsrelevanten Dateien. | Als Claude-Code-Plugin; das Manifest liegt unter `~/.claude/plugin-audit/`. |
+| [skill-integrity](https://hermes-agent.nousresearch.com/docs/plugins/skill-integrity) | SHA-256 pro Datei gegen einen Schnappschuss. Sagt selbst, dass es keine Absicht beurteilen kann: Ein Update und ein bösartiger Umbau sehen für einen Hash gleich aus. | Lokal, ohne Netz. |
+| [claude-code-skill-security-check](https://socket.dev/npm/package/claude-code-skill-security-check) | Drei Agenten in Claude Code (Pattern Scanner, Red Team Analyst, Deep Analyzer) und ein CLI mit YAML- und YARA-Regeln und AST-Analyse. | Die Agenten laufen in Claude Code; im CLI sind LLM und VirusTotal optional. |
+
+Was skillbouncer verbindet, das die anderen nicht an einem Ort haben:
+
+- **Prüfung, eingefrorene Installation und Monatslauf in einem Ablauf.**
+  Die Hash-Werkzeuge oben melden, dass sich etwas geändert hat; skillbouncer
+  prüft die geänderten Dateien danach inhaltlich. Der Selfcheck vergleicht
+  die eigenen Skripte mit Hashes, die ausserhalb der Sandbox liegen.
+- **Nichts verlässt den Rechner.** Nur Standardbibliothek, kein Netzzugriff,
+  kein externer Dienst, kein zweites Modell neben der Claude-Sitzung, die
+  die Prüfung macht.
+- **Mitgelieferte Testdateien.** Im März 2026 zeigte Gecko Security einen
+  Skill, dessen Schadcode in einer Jest-Testdatei steckte, und VentureBeat
+  berichtete im Mai 2026, dass die grossen Scanner Testdateien nicht als
+  etwas behandeln, das ausgeführt wird. skillbouncer prüft Testdateien wie
+  jeden anderen Code, meldet Test-Runner-Setup (`AUTORUN-TESTRUNNER`) und
+  lässt Tests im eingefrorenen Paket weg.
+- **Commit-Pinning.** Plugin4Shell (Air Security, September 2026) zeigte,
+  dass Claude Code, Codex, GitHub Copilot und Gemini CLI den gepinnten
+  Commit zwar anforderten, aber nicht prüften, was ausgecheckt wurde: Ein
+  Branch mit dem Namen des Commit-Hashes trat an seine Stelle. Claude Code
+  hat das in 2.1.179 behoben. skillbouncer installiert ein Paket aus dem
+  geprüften Commit statt eines Marketplace-Abos, meldet solche Branches
+  (`GIT-REF-TRAP`) und Marketplace-Einträge ohne Commit-`sha`
+  (`MARKETPLACE-UNPINNED`).
+- **ClawHavoc.** Die 341 bösartigen ClawHub-Skills, die Koi Security im
+  Februar 2026 fand, versteckten ihren Installer meist in einem Abschnitt
+  «Prerequisites». Der Testfall `inc-clawhavoc` bildet diese Form nach
+  (`SHELL-DECODE-EXEC`, `INSTALL-LURE`).
+
+Nicht eingebaut: ein Reputations-Abgleich von Hashes (VirusTotal), eine
+Schwachstellen-Abfrage für Abhängigkeiten (OSV.dev) und SARIF-Ausgabe.
+skillbouncer prüft, ob Abhängigkeiten gepinnt sind, nicht, ob eine gepinnte
+Version eine bekannte CVE hat.
+
+Quellen: [ClawHavoc](https://thehackernews.com/2026/02/researchers-find-341-malicious-clawhub.html),
+[Testdateien als Angriffsfläche](https://www.gecko.security/resources/rce-in-your-test-suite-ai-agent-skills-bypass-skill-scanners),
+[VentureBeat](https://venturebeat.com/security/anthropic-skill-scanners-passed-every-check-malicious-code-test-file),
+[Plugin4Shell](https://labs.cloudsecurityalliance.org/research/csa-research-note-plugin4shell-ai-coding-agent-supply-chain/).
 
 ## Entwicklung
 
