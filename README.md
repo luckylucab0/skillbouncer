@@ -38,7 +38,17 @@ It does not:
 
 ## Install
 
-Each release has a plugin file attached, for example
+In Claude Code, the repository works as its own marketplace:
+
+```
+/plugin marketplace add luckylucab0/skillbouncer
+/plugin install skillbouncer@skillbouncer
+```
+
+This installs the state of the `main` branch. `/plugin marketplace update
+skillbouncer` fetches later changes.
+
+For the Claude app, each release has a plugin file attached, for example
 `skillbouncer-v1.3.0.plugin`. A `.plugin` file is a ZIP archive with
 `.claude-plugin/plugin.json` at its root. Download it from the releases page
 of this repository and upload it in the Claude app under Customize > Plugins.
