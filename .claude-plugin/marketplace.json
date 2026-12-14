@@ -1,0 +1,15 @@
+{
+  "name": "skillbouncer",
+  "description": "Single-plugin marketplace for skillbouncer, a security review for Claude skills and plugins.",
+  "owner": {
+    "name": "luckylucab0"
+  },
+  "plugins": [
+    {
+      "name": "skillbouncer",
+      "source": "./",
+      "description": "Security review for Claude skills and plugins: scans for prompt injection, data exfiltration and malicious code before installation, analyses bundled scripts, hooks and MCP servers for malware, and re-checks installed plugins monthly against a reviewed baseline.",
+      "category": "security"
+    }
+  ]
+}
